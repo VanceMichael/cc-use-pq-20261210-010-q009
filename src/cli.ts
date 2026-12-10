@@ -9,7 +9,10 @@ import { comparisonInput, receive, byteChunks } from "./io/receive.js";
 import { compareArchives } from "./report/reconcile.js";
 import { originRows } from "./report/memo.js";
 import { checkIdentity, checkShift } from "./records/model.js";
+import { FormatError } from "./wire/bytes.js";
 import { recode } from "./io/recode.js";
+import { exportFile, keypair, parseQuery, verifyFile } from "./io/portable.js";
+import { syntheticAcceptance } from "./demo/portable.js";
 
 const help = [
   "丘作凭证流",
@@ -18,8 +21,35 @@ const help = [
   "node dist/cli.js compare <来件甲> <来件乙>  并列核对两份已封作业册",
   "node dist/cli.js trace <文件> <站点> <地块> [作业日]  查找入账凭证的位置",
   "node dist/cli.js recode <来件> <新文件> <1|2>  无损转写凭证",
+  "node dist/cli.js key <私钥文件>   生成站点签名密钥，并向标准输出给出公钥",
+  "node dist/cli.js export <原册> <材料> <站点> <地块> [作业日] --key <私钥文件>",
+  "                                  按地块导出可独立核验的凭证材料",
+  "node dist/cli.js verify <材料> [站点 地块 [作业日]] [--key <公钥文件>] [--source <原册>]",
+  "                                  在无原册时核对材料；服务站恢复后可加原册回查字节区间",
+  "node dist/cli.js portable         运行百张凭证的便携材料验收",
   "node dist/cli.js demo            展示跨站点凭证核对结果",
 ].join("\n");
+
+function parseFlags(args: readonly string[], allowed: readonly string[]): {
+  positional: string[]; flags: Map<string, string>;
+} {
+  const positional: string[] = [];
+  const flags = new Map<string, string>();
+  for (let index = 0; index < args.length; index++) {
+    const value = args[index]!;
+    if (value.startsWith("--")) {
+      const next = args[index + 1];
+      if (!allowed.includes(value) || next === undefined || flags.has(value)) {
+        throw new FormatError("ARGS", "未知或重复的命令选项：" + value);
+      }
+      flags.set(value, next);
+      index++;
+      continue;
+    }
+    positional.push(value);
+  }
+  return { positional, flags };
+}
 
 async function output(record: unknown): Promise<void> {
   if (!process.stdout.write(JSON.stringify(record) + "\n")) {
@@ -96,6 +126,56 @@ async function main(argv: string[]): Promise<number> {
         result.totals.stations.find(row => row.station === "EAST")?.cents !== 1020 ||
         result.totals.stations.find(row => row.station === "WEST")?.cents !== 0) {
       throw new Error("作业册结果未达到合成案例的核对目标");
+    }
+    await output(result);
+    return 0;
+  }
+  if (action === "key" && path && argv.length === 2) {
+    const result = await keypair(path);
+    process.stdout.write(JSON.stringify({ kind: "key", ...result }) + "\n");
+    return 0;
+  }
+  if (action === "export" && path) {
+    const parsed = parseFlags(argv.slice(2), ["--key"]);
+    const privatePath = parsed.flags.get("--key");
+    const rest = parsed.positional;
+    if (!privatePath || rest.length < 3 || rest.length > 4) {
+      return 64;
+    }
+    const query = parseQuery(rest[1]!, rest[2]!, rest[3]);
+
+    try {
+      const result = await exportFile(path, rest[0]!, query, privatePath);
+      await output(result);
+      return 0;
+    } catch (error) {
+      if ((error as { code?: string }).code !== "CREDENTIAL_ABSENT") {
+        throw error;
+      }
+      await output({ kind: "absent", ...query, code: "CREDENTIAL_ABSENT",
+        detail: "查询范围内没有本地块的已封作业" });
+      return 3;
+    }
+  }
+  if (action === "verify" && path) {
+    const parsed = parseFlags(argv.slice(2), ["--key", "--source"]);
+    const publicPath = parsed.flags.get("--key");
+    const sourcePath = parsed.flags.get("--source");
+    const rest = parsed.positional;
+    if (rest.length !== 0 && rest.length !== 2 && rest.length !== 3) {
+      return 64;
+    }
+    const query = rest.length ? parseQuery(rest[0]!, rest[1]!, rest[2]) : undefined;
+    const report = await verifyFile(path, query, publicPath, sourcePath);
+    await output(report);
+    // 0: complete, anchored to the station key and bound to this query; 3: anything less.
+    return report.trusted && report.queryBound && report.scope === "complete" ? 0 : 3;
+  }
+  if (action === "portable" && argv.length === 1) {
+    const result = syntheticAcceptance();
+    const failed = Object.entries(result.checks).filter(([, value]) => !value);
+    if (failed.length) {
+      throw new Error("便携材料验收未通过：" + failed.map(([name]) => name).join(", "));
     }
     await output(result);
     return 0;

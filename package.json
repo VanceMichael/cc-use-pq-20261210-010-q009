@@ -9,7 +9,7 @@
   "scripts": {
     "build": "node node_modules/typescript/bin/tsc -p tsconfig.json",
     "test": "npm run build && node --test tests/*.test.mjs",
-    "acceptance": "node dist/cli.js demo"
+    "acceptance": "node dist/cli.js demo && node dist/cli.js portable"
   },
   "devDependencies": {
     "@types/node": "22.15.3",

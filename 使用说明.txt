@@ -2,7 +2,23 @@
 
 把同一地区多台农机导出的作业凭证交给对账员。每台设备的作业册从起始凭证开始，后面可以混排登记、更正、撤销及附加材料，最后用封册证明确认字节内容、顺序和凭证数。设备号相同的未封作业册只允许一个。地块与工种留在原始凭证中，费用按本册费率换算到分。设备串号、站点与凭证位置可回查。示例是离线合成数据。
 
-环境预装 Node.js 及锁定的包。在项目根目录执行 npm run build 或 npm test。npm run acceptance 运行小型跨站点样例，同时核对费用和撤销状态。可执行命令包括 sample、audit、compare、trace、recode。各命令的参数见 node dist/cli.js --help。
+环境预装 Node.js 及锁定的包。在项目根目录执行 npm run build 或 npm test。npm run acceptance 运行小型跨站点样例，同时核对费用和撤销状态。可执行命令包括 sample、audit、compare、trace、recode、key、export、verify、portable。各命令的参数见 node dist/cli.js --help。
+
+
+地块凭证材料（离线平板）
+
+巡查员在服务站领取一份按地块导出的凭证材料（.qzc），不带整册其他种植户的记录。材料由两部分组成：服务站用 Ed25519 私钥签名的承诺，以及按地块挑选的原始凭证帧片段。承诺绑定服务站、地块、原件整册摘要、封册证明、作业册在原件中的字节区间、片段目录根和材料正文摘要；片段各自带 Merkle 包含证明，可独立核对它确实来自所声称的已封材料。材料同时声明本次查询地块的记录是否收齐（完整或部分）。
+
+平板核对步骤：先用独立收到的站点公钥验签，确认材料由该站签发；再核对片段回到目录根、属于同一设备与封册范围；然后按每张作业票从起始凭证走到最新更正或撤销，核对更正、撤销的衔接关系，并按材料声明的费率重算金额。撤销票记为已撤销且金额为 0，缺少起始凭证的票只报告为不可确认，不显示为有效已付款。费用和查询结果签收值不作为依据。仅当材料声明收齐、每张票均可确认、且已与站点公钥比对时，才作为完整业务确认；否则明确给出部分范围。
+
+服务站恢复原册后，可再次用 verify 并附 --source 原册，逐字节回查材料所列的每个区间，并从原册重算目录根与封册证明。旧版原册（版本一）同样可以导出与核对。材料只含所查询地块的作业、其更正与撤销以及封册归属，不携带其他地块正文，导出字节数应明显小于原册。
+
+命令示例：
+  node dist/cli.js key station.key > station.pub
+  node dist/cli.js export book.workpack plot.qzc RIDGE P-04 --key station.key     # 可选作业日
+  node dist/cli.js verify plot.qzc RIDGE P-04 --key station.pub                   # 平板，无原册
+  node dist/cli.js verify plot.qzc RIDGE P-04 --key station.pub --source book.workpack
+  node dist/cli.js portable                                                     # 百张凭证合成验收
 
 
 格式
